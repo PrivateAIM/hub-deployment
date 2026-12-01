@@ -1,10 +1,16 @@
 ---
 microk8s_channel: 1.36/stable
 
-# Device dedicated to MicroK8s snap data (for example /dev/vdb). The role
-# formats it as ext4 when it has no filesystem, then mounts it below.
+# Optional device dedicated to MicroK8s snap data. Use a stable path such as
+# /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<volume-id> (virtio-scsi) or
+# /dev/disk/by-id/virtio-<first 20 chars of the volume id> (virtio-blk); /dev/sdX
+# and /dev/vdX names can change on reboot. The role formats it as ext4 when it
+# has no filesystem, mounts it below and bind-mounts it onto
+# /var/snap/microk8s/common. Leave empty to keep MicroK8s data on the root disk.
 microk8s_snap_data_device: ''
 microk8s_snap_data_path: /mnt/microk8s
+# Reserved blocks (mkfs.ext4 -m) when the role formats the data device.
+microk8s_snap_data_reserved_percent: 1
 
 microk8s_addons:
   - storage
@@ -15,3 +21,22 @@ microk8s_users: []
 
 microk8s_create_command_aliases: true
 microk8s_ready_timeout: 600
+
+# Kubelet --eviction-hard. It replaces all kubelet defaults, so keep
+# memory.available in the list.
+microk8s_kubelet_eviction_hard: memory.available<100Mi,nodefs.available<5Gi,imagefs.available<5Gi
+# Delete images that have been unused for this long, regardless of disk usage.
+microk8s_image_maximum_gc_age: 168h
+
+# Optional private-network address for kubelet --node-ip and the API server
+# --advertise-address. Empty keeps MicroK8s' own choice.
+microk8s_node_ip: ''
+# Optional Calico IP_AUTODETECTION_METHOD, for example cidr=192.168.126.0/24.
+# Empty leaves MicroK8s' default (first-found).
+microk8s_calico_ip_autodetection_method: ''
+
+# Internal: services that get the data-mount drop-in.
+microk8s_data_mount_services:
+  - containerd
+  - kubelite
+microk8s_args_dir: /var/snap/microk8s/current/args

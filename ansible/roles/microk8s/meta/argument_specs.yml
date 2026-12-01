@@ -13,12 +13,18 @@ argument_specs:
         description: MicroK8s add-ons to enable.
       microk8s_snap_data_device:
         type: str
-        required: true
-        description: Block device dedicated to MicroK8s data; formatted as ext4 when it has no filesystem.
+        default: ''
+        description:
+          - Optional block device dedicated to MicroK8s data; formatted as ext4 when it has no filesystem.
+          - Prefer a stable /dev/disk/by-id/ path. Empty keeps MicroK8s data on the root disk.
       microk8s_snap_data_path:
         type: str
         default: /mnt/microk8s
         description: Mount point for the MicroK8s data device.
+      microk8s_snap_data_reserved_percent:
+        type: int
+        default: 1
+        description: Reserved-blocks percentage (mkfs.ext4 -m) when the role formats the data device.
       microk8s_users:
         type: list
         elements: str
@@ -32,3 +38,28 @@ argument_specs:
         type: int
         default: 600
         description: Seconds to wait for MicroK8s readiness.
+      microk8s_kubelet_eviction_hard:
+        type: str
+        default: memory.available<100Mi,nodefs.available<5Gi,imagefs.available<5Gi
+        description: Kubelet --eviction-hard value; it replaces all kubelet defaults.
+      microk8s_image_maximum_gc_age:
+        type: str
+        default: 168h
+        description: KubeletConfiguration imageMaximumGCAge, written to args/kubelet.conf.d/10-image-gc.conf.
+      microk8s_node_ip:
+        type: str
+        default: ''
+        description: Optional private address for kubelet --node-ip and kube-apiserver --advertise-address.
+      microk8s_calico_ip_autodetection_method:
+        type: str
+        default: ''
+        description: Optional Calico IP_AUTODETECTION_METHOD, for example cidr=192.168.126.0/24.
+      microk8s_data_mount_services:
+        type: list
+        elements: str
+        default: [containerd, kubelite]
+        description: Internal. MicroK8s services that require the data mount.
+      microk8s_args_dir:
+        type: str
+        default: /var/snap/microk8s/current/args
+        description: Internal. MicroK8s args directory.

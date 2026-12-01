@@ -44,268 +44,16 @@
 - name: Apply host kernel configuration before installing MicroK8s
   ansible.builtin.meta: flush_handlers
 
-- name: Verify that a MicroK8s data device was configured
-  ansible.builtin.assert:
-    that:
-      - microk8s_snap_data_device | length > 0
-      - microk8s_snap_data_device is match('^/dev/\S+$')
-    fail_msg: >-
-      Set microk8s_snap_data_device to the dedicated block device, for example
-      /dev/vdb.
+- name: Prepare the dedicated MicroK8s data device
+  ansible.builtin.include_tasks: data_device.yml
+  when: microk8s_snap_data_device | length > 0
 
-- name: Check the configured MicroK8s data device
-  ansible.builtin.stat:
-    path: "{{ microk8s_snap_data_device }}"
-    follow: true
-  register: microk8s_snap_data_device_stat
-
-- name: Require a block device for MicroK8s data
-  ansible.builtin.assert:
-    that: microk8s_snap_data_device_stat.stat.isblk | default(false)
-    fail_msg: >-
-      {{ microk8s_snap_data_device }} does not exist or is not a block device.
-      Check the host with lsblk and set microk8s_snap_data_device to the actual
-      disk or partition. Existing filesystems are reused and are not formatted.
-
-- name: Check whether the MicroK8s data device or a child is mounted
-  ansible.builtin.command:
-    argv:
-      - lsblk
-      - -nrpo
-      - MOUNTPOINT
-      - "{{ microk8s_snap_data_device }}"
-  register: microk8s_snap_data_device_mounts
-  changed_when: false
-  check_mode: false
-
-- name: Refuse to use a mounted MicroK8s data device
-  ansible.builtin.assert:
-    that:
-      - >-
-        microk8s_snap_data_device_mounts.stdout_lines
-        | map('trim')
-        | reject('equalto', microk8s_snap_data_path)
-        | reject('equalto', '')
-        | list | length == 0
-    fail_msg: >-
-      {{ microk8s_snap_data_device }} or one of its partitions is mounted
-      somewhere other than {{ microk8s_snap_data_path }}; unmount it first.
-  when: not ansible_check_mode
-
-- name: Check whether the MicroK8s data device has child devices
-  ansible.builtin.command:
-    argv:
-      - lsblk
-      - -nrpo
-      - TYPE
-      - "{{ microk8s_snap_data_device }}"
-  register: microk8s_snap_data_device_types
-  changed_when: false
-  check_mode: false
-
-- name: Require a whole device or partition without nested devices
-  ansible.builtin.assert:
-    that: microk8s_snap_data_device_types.stdout_lines | length == 1
-    fail_msg: >-
-      {{ microk8s_snap_data_device }} has partitions or other child devices;
-      specify the filesystem-containing partition instead.
-  when: not ansible_check_mode
-
-- name: Check the MicroK8s data filesystem
-  ansible.builtin.command:
-    argv:
-      - blkid
-      - -o
-      - value
-      - -s
-      - TYPE
-      - "{{ microk8s_snap_data_device }}"
-  register: microk8s_snap_data_filesystem
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Format the MicroK8s data device when it has no filesystem
-  ansible.builtin.command:
-    argv:
-      - mkfs.ext4
-      - "{{ microk8s_snap_data_device }}"
-  when:
-    - not ansible_check_mode
-    - microk8s_snap_data_filesystem.stdout | trim | length == 0
-  changed_when: true
-
-- name: Re-read the MicroK8s data filesystem type
-  ansible.builtin.command:
-    argv:
-      - blkid
-      - -o
-      - value
-      - -s
-      - TYPE
-      - "{{ microk8s_snap_data_device }}"
-  register: microk8s_snap_data_filesystem_final
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Require a filesystem on the MicroK8s data device
-  ansible.builtin.assert:
-    that: microk8s_snap_data_filesystem_final.stdout | trim | length > 0
-    fail_msg: >-
-      No filesystem was detected on {{ microk8s_snap_data_device }} after the
-      formatting step.
-  when: not ansible_check_mode
-
-- name: Read the MicroK8s data filesystem UUID
-  ansible.builtin.command:
-    argv:
-      - blkid
-      - -o
-      - value
-      - -s
-      - UUID
-      - "{{ microk8s_snap_data_device }}"
-  register: microk8s_snap_data_uuid
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Require a filesystem UUID for persistent mounting
-  ansible.builtin.assert:
-    that: microk8s_snap_data_uuid.stdout | trim | length > 0
-    fail_msg: >-
-      {{ microk8s_snap_data_device }} has no filesystem UUID and cannot be
-      mounted persistently.
-  when: not ansible_check_mode
-
-- name: Create the MicroK8s data directories
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  loop:
-    - "{{ microk8s_snap_data_path }}"
-    - /var/snap/microk8s/common
-
-- name: Persist the MicroK8s data filesystem mount
-  ansible.builtin.lineinfile:
-    path: /etc/fstab
-    regexp: '^\\S+\\s+{{ microk8s_snap_data_path | regex_escape }}\\s+'
-    line: "UUID={{ microk8s_snap_data_uuid.stdout | trim }} {{ microk8s_snap_data_path }} {{ microk8s_snap_data_filesystem_final.stdout | trim }} defaults,nofail 0 2"
-    state: present
-    insertafter: EOF
-  when: not ansible_check_mode or microk8s_snap_data_uuid.stdout | trim | length > 0
-
-- name: Check the MicroK8s data filesystem mount
-  ansible.builtin.command:
-    argv:
-      - mountpoint
-      - -q
-      - "{{ microk8s_snap_data_path }}"
-  register: microk8s_snap_data_mountpoint
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Verify an existing MicroK8s data mount uses the configured device
-  ansible.builtin.command:
-    argv:
-      - findmnt
-      - -rn
-      - -S
-      - "{{ microk8s_snap_data_device }}"
-      - -T
-      - "{{ microk8s_snap_data_path }}"
-  register: microk8s_snap_data_mount_matches
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Refuse an unrelated filesystem at the MicroK8s data mount point
-  ansible.builtin.assert:
-    that:
-      - microk8s_snap_data_mountpoint.rc != 0 or microk8s_snap_data_mount_matches.rc == 0
-    fail_msg: >-
-      {{ microk8s_snap_data_path }} is already mounted from a different
-      filesystem.
-  when: not ansible_check_mode
-
-- name: Mount the MicroK8s data filesystem
-  ansible.builtin.command:
-    argv:
-      - mount
-      - "{{ microk8s_snap_data_path }}"
-  when:
-    - not ansible_check_mode
-    - microk8s_snap_data_mountpoint.rc != 0
-  changed_when: true
-
-- name: Create the MicroK8s data directory on the mounted filesystem
-  ansible.builtin.file:
-    path: "{{ microk8s_snap_data_path }}/microk8s/common"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Check the MicroK8s data bind mount
-  ansible.builtin.command:
-    argv:
-      - mountpoint
-      - -q
-      - /var/snap/microk8s/common
-  register: microk8s_snap_common_mountpoint
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Inspect the existing MicroK8s bind mount source
-  ansible.builtin.command:
-    argv:
-      - findmnt
-      - -rn
-      - -T
-      - /var/snap/microk8s/common
-      - -o
-      - FSROOT
-  register: microk8s_snap_common_mount_source
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Refuse an unrelated MicroK8s bind mount
-  ansible.builtin.assert:
-    that:
-      - >-
-        microk8s_snap_common_mountpoint.rc != 0 or
-        microk8s_snap_common_mount_source.stdout | trim == '/microk8s/common'
-    fail_msg: >-
-      /var/snap/microk8s/common is already mounted from an unexpected source;
-      unmount it before running the role.
-  when: not ansible_check_mode
-
-- name: Bind mount the MicroK8s data directory
-  ansible.builtin.command:
-    argv:
-      - mount
-      - --bind
-      - "{{ microk8s_snap_data_path }}/microk8s/common"
-      - /var/snap/microk8s/common
-  when:
-    - not ansible_check_mode
-    - microk8s_snap_common_mountpoint.rc != 0
-  changed_when: true
-
-- name: Persist the MicroK8s data bind mount
-  ansible.builtin.lineinfile:
-    path: /etc/fstab
-    regexp: '^\\S+\\s+/var/snap/microk8s/common\\s+none\\s+bind\\s'
-    line: "{{ microk8s_snap_data_path }}/microk8s/common /var/snap/microk8s/common none bind 0 0"
-    state: present
-    insertafter: EOF
+- name: Report that MicroK8s data stays on the root filesystem
+  ansible.builtin.debug:
+    msg: >-
+      microk8s_snap_data_device is empty: /var/snap/microk8s/common stays on the
+      root filesystem.
+  when: microk8s_snap_data_device | length == 0
 
 - name: Collect service facts
   ansible.builtin.service_facts:
@@ -366,6 +114,19 @@
       - "{{ microk8s_ready_timeout }}"
   changed_when: false
   when: microk8s_installed.rc == 0 or not ansible_check_mode
+
+- name: Configure kubelet and API server options
+  ansible.builtin.include_tasks: kubelet.yml
+  when: microk8s_installed.rc == 0 or not ansible_check_mode
+
+- name: Restart MicroK8s if its options changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Configure Calico IP autodetection
+  ansible.builtin.include_tasks: calico.yml
+  when:
+    - microk8s_calico_ip_autodetection_method | length > 0
+    - microk8s_installed.rc == 0 or not ansible_check_mode
 
 - name: Enable configured MicroK8s add-ons
   ansible.builtin.command:
@@ -439,6 +200,40 @@
       | select('match', '^microk8s[.]helm3 +helm +')
       | list | length == 0
   changed_when: true
+
+- name: Read the live kubelet configuration
+  ansible.builtin.command:
+    argv:
+      - /snap/bin/microk8s
+      - kubectl
+      - get
+      - --raw
+      - "/api/v1/nodes/{{ ansible_facts.hostname | lower }}/proxy/configz"
+  register: microk8s_kubelet_configz
+  changed_when: false
+  check_mode: false
+  retries: 12
+  delay: 10
+  until: microk8s_kubelet_configz.rc == 0
+  when: microk8s_installed.rc == 0 or not ansible_check_mode
+
+- name: Verify the live kubelet eviction and image GC settings
+  vars:
+    microk8s_live_kubelet: "{{ (microk8s_kubelet_configz.stdout | from_json).kubeletconfig }}"
+    microk8s_wanted_eviction: "{{ dict(microk8s_kubelet_eviction_hard.split(',') | map('split', '<') | list) }}"
+  ansible.builtin.assert:
+    that:
+      - microk8s_live_kubelet.evictionHard == microk8s_wanted_eviction
+      - microk8s_live_kubelet.imageMaximumGCAge | default('0s') != '0s'
+    fail_msg: >-
+      kubelet runs with evictionHard={{ microk8s_live_kubelet.evictionHard | default({}) }}
+      and imageMaximumGCAge={{ microk8s_live_kubelet.imageMaximumGCAge | default('unset') }}.
+    success_msg: >-
+      evictionHard={{ microk8s_live_kubelet.evictionHard }},
+      imageMaximumGCAge={{ microk8s_live_kubelet.imageMaximumGCAge }}
+  when:
+    - microk8s_kubelet_configz is not skipped
+    - microk8s_kubelet_configz.rc | default(1) == 0
 
 - name: Verify the Kubernetes node
   ansible.builtin.command: /snap/bin/microk8s kubectl get nodes -o wide

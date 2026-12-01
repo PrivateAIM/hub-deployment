@@ -1,0 +1,59 @@
+---
+# Kubelet image GC / eviction and the node's private IP. The args files exist
+# only after the snap is installed. Changes restart kubelite through handlers.
+
+- name: Set kubelet hard eviction thresholds
+  ansible.builtin.lineinfile:
+    path: "{{ microk8s_args_dir }}/kubelet"
+    regexp: '^--eviction-hard='
+    line: '--eviction-hard="{{ microk8s_kubelet_eviction_hard }}"'
+    backup: true
+  notify: Restart MicroK8s kubelite
+
+# ${SNAP_DATA} is expanded by MicroK8s, not by Jinja.
+- name: Enable the kubelet configuration drop-in directory
+  ansible.builtin.lineinfile:
+    path: "{{ microk8s_args_dir }}/kubelet"
+    regexp: '^--config-dir='
+    line: '--config-dir=${SNAP_DATA}/args/kubelet.conf.d'
+    backup: true
+  notify: Restart MicroK8s kubelite
+
+- name: Create the kubelet configuration drop-in directory
+  ansible.builtin.file:
+    path: "{{ microk8s_args_dir }}/kubelet.conf.d"
+    state: directory
+    owner: root
+    group: microk8s
+    mode: "0750"
+
+- name: Configure kubelet image garbage collection by age
+  ansible.builtin.copy:
+    dest: "{{ microk8s_args_dir }}/kubelet.conf.d/10-image-gc.conf"
+    owner: root
+    group: microk8s
+    mode: "0640"
+    content: |
+      # Managed by the hub-deployment microk8s role.
+      apiVersion: kubelet.config.k8s.io/v1beta1
+      kind: KubeletConfiguration
+      imageMaximumGCAge: {{ microk8s_image_maximum_gc_age }}
+  notify: Restart MicroK8s kubelite
+
+- name: Pin the kubelet node IP
+  ansible.builtin.lineinfile:
+    path: "{{ microk8s_args_dir }}/kubelet"
+    regexp: '^--node-ip='
+    line: "--node-ip={{ microk8s_node_ip }}"
+    backup: true
+  when: microk8s_node_ip | length > 0
+  notify: Restart MicroK8s kubelite
+
+- name: Pin the API server advertise address
+  ansible.builtin.lineinfile:
+    path: "{{ microk8s_args_dir }}/kube-apiserver"
+    regexp: '^--advertise-address='
+    line: "--advertise-address={{ microk8s_node_ip }}"
+    backup: true
+  when: microk8s_node_ip | length > 0
+  notify: Restart MicroK8s kubelite

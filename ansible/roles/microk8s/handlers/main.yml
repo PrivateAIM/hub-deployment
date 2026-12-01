@@ -7,3 +7,27 @@
 - name: Apply Kubernetes sysctl settings
   ansible.builtin.command: sysctl --system
   changed_when: true
+
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# Restarting kubelite restarts this node's API server. throttle: 1 keeps an
+# HA control plane from restarting all members at once.
+- name: Restart MicroK8s kubelite
+  ansible.builtin.systemd_service:
+    name: snap.microk8s.daemon-kubelite
+    state: restarted
+  throttle: 1
+  notify: Wait for MicroK8s after the kubelite restart
+
+- name: Wait for MicroK8s after the kubelite restart
+  ansible.builtin.command:
+    argv:
+      - /snap/bin/microk8s
+      - status
+      - --wait-ready
+      - --timeout
+      - "{{ microk8s_ready_timeout }}"
+  changed_when: false
+  throttle: 1

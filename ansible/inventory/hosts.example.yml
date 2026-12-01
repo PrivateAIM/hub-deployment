@@ -11,7 +11,11 @@ all:
         # Users that should receive MicroK8s group membership and a kubeconfig.
         microk8s_users:
           - debian
-        # Dedicated volume used for MicroK8s data. It is formatted when blank.
-        microk8s_snap_data_device: /dev/vdb
+        # Optional dedicated volume for MicroK8s data. It is formatted when blank.
+        # Use a stable by-id path; leave empty to keep the data on the root disk.
+        microk8s_snap_data_device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_00000000-0000-0000-0000-000000000000
         # Optional mount point override (default: /mnt/microk8s).
         # microk8s_snap_data_path: /mnt/microk8s
+        # Optional: Kubernetes on the private network instead of the NAT NIC.
+        # microk8s_node_ip: 192.0.2.10
+        # microk8s_calico_ip_autodetection_method: cidr=192.0.2.0/24
